@@ -1,0 +1,68 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --background: 210 20% 98.5%;
+    --foreground: 217 55% 14%;
+    --card: 0 0% 100%;
+    --card-foreground: 217 55% 14%;
+    --popover: 0 0% 100%;
+    --popover-foreground: 217 55% 14%;
+    --primary: 178 78% 26%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 210 22% 94%;
+    --secondary-foreground: 217 48% 18%;
+    --muted: 210 20% 95.5%;
+    --muted-foreground: 215 18% 38%;
+    --accent: 176 42% 94%;
+    --accent-foreground: 178 78% 22%;
+    --destructive: 350 72% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 214 24% 89%;
+    --input: 214 22% 85%;
+    --ring: 178 78% 28%;
+    --radius: 0.5rem;
+  }
+
+  .dark {
+    --background: 220 42% 8%;
+    --foreground: 210 30% 95%;
+    --card: 219 36% 12%;
+    --card-foreground: 210 30% 95%;
+    --popover: 219 36% 13%;
+    --popover-foreground: 210 30% 95%;
+    --primary: 175 68% 40%;
+    --primary-foreground: 220 42% 8%;
+    --secondary: 218 28% 17%;
+    --secondary-foreground: 210 25% 90%;
+    --muted: 218 28% 16%;
+    --muted-foreground: 215 18% 72%;
+    --accent: 180 42% 16%;
+    --accent-foreground: 174 72% 65%;
+    --destructive: 350 72% 56%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 217 26% 20%;
+    --input: 217 26% 24%;
+    --ring: 175 68% 42%;
+  }
+
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans text-sm leading-relaxed antialiased;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  :where(a, button, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
