@@ -23,6 +23,7 @@ from statistics import mean
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
@@ -67,6 +68,7 @@ from app.services.forecasting import (
 )
 from app.services.geo import estimate_transit_hours, estimate_transport_cost_usd, haversine_km
 from app.services.inventory_service import compute_batch_status
+from app.services.txn import claim_status_transition
 
 COLD_CHAIN_CLASSES = {"REFRIGERATED_2_8C", "FROZEN_MINUS_20C"}
 PLANNING_HORIZON_DAYS = intra.PLANNING_HORIZON_DAYS
@@ -1268,7 +1270,7 @@ def create_split_external_transfers(
             created.append(item)
         db.commit()
         cache_service.invalidate_all()
-    except Exception:
+    except (SQLAlchemyError, HTTPException):
         db.rollback()
         raise
     return created
@@ -1310,6 +1312,7 @@ def approve_external_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot approve transfer in status '{tr.status}'. Must be REQUESTED.",
         )
+    claim_status_transition(db, TransferRequest, tr.id, {"REQUESTED", "PENDING_APPROVAL"}, "APPROVED")
 
     approve_qty = payload.quantity_approved if payload.quantity_approved is not None else tr.quantity_requested
     if approve_qty > tr.quantity_requested:
@@ -1399,6 +1402,9 @@ def reject_external_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot reject transfer in status '{tr.status}'.",
         )
+    claim_status_transition(
+        db, TransferRequest, tr.id, {"REQUESTED", "PENDING_APPROVAL", "APPROVED"}, "REJECTED"
+    )
 
     now = datetime.now(timezone.utc)
     released = tr.quantity_reserved
@@ -1557,6 +1563,7 @@ def dispatch_external_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot dispatch transfer in status '{tr.status}'. Must be APPROVED.",
         )
+    claim_status_transition(db, TransferRequest, tr.id, {"APPROVED"}, "DISPATCHED")
 
     batch = tr.batch
     if not batch:
@@ -1637,6 +1644,7 @@ def receive_external_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot confirm receipt for transfer in status '{tr.status}'. Must be DISPATCHED.",
         )
+    claim_status_transition(db, TransferRequest, tr.id, {"DISPATCHED", "IN_TRANSIT"}, "RECEIVED")
 
     max_recv = tr.quantity_dispatched if tr.quantity_dispatched > 0 else tr.quantity_requested
     recv_qty = payload.quantity_received if payload.quantity_received is not None else max_recv
@@ -1792,6 +1800,7 @@ def complete_external_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot complete transfer in status '{tr.status}'. Must be RECEIVED.",
         )
+    claim_status_transition(db, TransferRequest, tr.id, {"RECEIVED"}, "COMPLETED")
 
     now = datetime.now(timezone.utc)
     tr.status = "COMPLETED"

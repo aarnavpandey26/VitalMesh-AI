@@ -360,7 +360,7 @@ export function InventoryPage() {
             </div>
 
             <Select value={departmentId} onValueChange={setDepartmentId}>
-              <SelectTrigger className="w-[165px]">
+              <SelectTrigger className="w-[165px]" aria-label="Filter by department">
                 <SelectValue placeholder="All departments" />
               </SelectTrigger>
               <SelectContent>
@@ -374,7 +374,7 @@ export function InventoryPage() {
             </Select>
 
             <Select value={category} onValueChange={setCategory}>
-              <SelectTrigger className="w-[165px]">
+              <SelectTrigger className="w-[165px]" aria-label="Filter by medicine category">
                 <SelectValue placeholder="All categories" />
               </SelectTrigger>
               <SelectContent>
@@ -388,7 +388,7 @@ export function InventoryPage() {
             </Select>
 
             <Select value={statusFilter} onValueChange={setStatusFilter}>
-              <SelectTrigger className="w-[135px]">
+              <SelectTrigger className="w-[135px]" aria-label="Filter by stock status">
                 <SelectValue placeholder="All statuses" />
               </SelectTrigger>
               <SelectContent>
@@ -401,7 +401,7 @@ export function InventoryPage() {
             </Select>
 
             <Select value={sortBy} onValueChange={setSortBy}>
-              <SelectTrigger className="w-[165px]">
+              <SelectTrigger className="w-[165px]" aria-label="Sort inventory by">
                 <SelectValue placeholder="Sort by" />
               </SelectTrigger>
               <SelectContent>

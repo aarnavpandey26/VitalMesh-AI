@@ -3,6 +3,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import ActiveSession, require_permission
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.schemas.copilot import (
     CopilotChatRequest,
     CopilotChatResponse,
@@ -22,7 +23,11 @@ def get_copilot_suggestions(
     return copilot_service.get_contextual_suggestions(session, current_page)
 
 
-@router.post("/chat", response_model=CopilotChatResponse)
+@router.post(
+    "/chat",
+    response_model=CopilotChatResponse,
+    dependencies=[Depends(rate_limit("copilot_chat", lambda s: s.rate_limit_copilot_per_minute))],
+)
 def post_copilot_chat(
     payload: CopilotChatRequest,
     session: ActiveSession = Depends(require_permission("inventory:read")),

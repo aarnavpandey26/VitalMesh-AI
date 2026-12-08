@@ -188,7 +188,7 @@ export function BatchFormModal({
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-muted-foreground">Department</label>
             <Select value={departmentId} onValueChange={setDepartmentId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Batch department">
                 <SelectValue placeholder="Select department" />
               </SelectTrigger>
               <SelectContent>
@@ -208,7 +208,7 @@ export function BatchFormModal({
               onValueChange={handleMedicineChange}
               disabled={mode === "edit"}
             >
-              <SelectTrigger>
+              <SelectTrigger aria-label="Batch medicine">
                 <SelectValue placeholder="Select medicine" />
               </SelectTrigger>
               <SelectContent>
@@ -238,7 +238,7 @@ export function BatchFormModal({
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-muted-foreground">Supplier</label>
             <Select value={supplierId} onValueChange={setSupplierId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Batch supplier">
                 <SelectValue placeholder="Select supplier" />
               </SelectTrigger>
               <SelectContent>
@@ -440,7 +440,7 @@ export function FefoDispenseModal({
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-muted-foreground">Department</label>
             <Select value={departmentId} onValueChange={setDepartmentId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Batch department">
                 <SelectValue placeholder="Select department" />
               </SelectTrigger>
               <SelectContent>
@@ -456,7 +456,7 @@ export function FefoDispenseModal({
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-muted-foreground">Medicine</label>
             <Select value={medicineId} onValueChange={setMedicineId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Dispense medicine">
                 <SelectValue placeholder="Select medicine" />
               </SelectTrigger>
               <SelectContent>

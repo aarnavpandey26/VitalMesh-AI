@@ -59,6 +59,12 @@ export class ApiError extends Error {
   }
 }
 
+export function getErrorMessage(err: unknown, fallback = "An unexpected error occurred."): string {
+  if (err instanceof ApiError) return err.detail;
+  if (err instanceof Error && err.message) return err.message;
+  return fallback;
+}
+
 async function request<T>(
   path: string,
   options: {

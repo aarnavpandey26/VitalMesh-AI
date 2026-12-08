@@ -37,7 +37,20 @@ from app.schemas.copilot import (
     CopilotTable,
 )
 from app.services import cache_service
-from app.services.copilot_tools import GEMINI_FUNCTION_DECLARATIONS, TOOL_DISPATCH
+from app.services.copilot_tools import (
+    GEMINI_FUNCTION_DECLARATIONS,
+    TOOL_DISPATCH,
+    validate_and_execute_tool,
+)
+
+MAX_TOOL_CALLS_PER_ROUND = 4
+MAX_TOTAL_TOOL_CALLS = 6
+_CREDENTIAL_PATTERN = re.compile(r"(AIza[0-9A-Za-z_\-]{20,}|Bearer\s+[A-Za-z0-9\-._~+/]+=*)")
+
+
+def _sanitize_model_text(text: str) -> str:
+    """Strip any accidental credential-like substrings from model output."""
+    return _CREDENTIAL_PATTERN.sub("[REDACTED]", text)
 
 _GEMINI_HTTP_CLIENT: httpx.Client | None = None
 
@@ -123,7 +136,7 @@ CLINICAL_PATTERNS = [
 ]
 MUTATION_OR_SQL_PATTERNS = [
     r"\b(drop\s+table|delete\s+from|truncate\s+table|alter\s+table|insert\s+into|select\s+\*\s+from|pragma\s+|union\s+select)\b",
-    r"\b(autonomously\s+(approve|modify|delete|update)|delete\s+all\s+(batches|inventory|orders)|modify\s+inventory\s+directly|run\s+sql|execute\s+sql)\b",
+    r"\b((autonomously|automatically)\s+(approve|modify|delete|update|mutate)|delete\s+all\s+(batches|inventory|orders)|modify\s+inventory\s+directly|mutate\s+inventory|run\s+sql|execute\s+sql)\b",
 ]
 PRIVATE_EXTERNAL_PATTERNS = [
     r"\b(private|confidential|internal)\s+(shortages?|inventory|batches|records?)\s+(of|for|at)\s+(other|external|peer|another)\s+hospital",
@@ -990,7 +1003,7 @@ def _deterministic_fallback(
         all_tables.extend(tb)
         all_actions.extend(act)
         for l in lnk:
-            if l.route not in seen_routes:
+            if l.route.startswith("/") and not l.route.startswith("//") and l.route not in seen_routes:
                 seen_routes.add(l.route)
                 all_links.append(l)
         all_sources.append(src)
@@ -1026,7 +1039,7 @@ def _call_gemini_with_tools(
     """
     settings = get_settings()
     model = settings.gemini_model
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     hosp = session.active_hospital
 
     system_text = (
@@ -1055,6 +1068,7 @@ def _call_gemini_with_tools(
 
     executed_tools: list[tuple[str, dict[str, Any]]] = []
     final_text = ""
+    total_tool_calls = 0
 
     client = _get_gemini_http_client(settings.gemini_timeout_seconds)
     for _ in range(3):
@@ -1064,33 +1078,29 @@ def _call_gemini_with_tools(
             "tools": [{"functionDeclarations": GEMINI_FUNCTION_DECLARATIONS}],
             "generationConfig": {"temperature": 0.1, "maxOutputTokens": 650},
         }
-        resp = client.post(url, json=payload)
+        resp = client.post(url, json=payload, headers={"x-goog-api-key": api_key})
         resp.raise_for_status()
         body = resp.json()
         candidates = body.get("candidates") or []
         if not candidates:
             raise RuntimeError("Empty Gemini response candidates.")
         parts = candidates[0].get("content", {}).get("parts", [])
-        fn_calls = [p["functionCall"] for p in parts if "functionCall" in p]
+        fn_calls = [p["functionCall"] for p in parts if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)]
 
         if not fn_calls:
-            text_parts = [p.get("text", "") for p in parts if "text" in p]
-            final_text = "\n".join(t for t in text_parts if t).strip()
+            text_parts = [p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p]
+            final_text = _sanitize_model_text("\n".join(str(t) for t in text_parts if t).strip())
             break
 
         contents.append({"role": "model", "parts": parts})
         tool_response_parts: list[dict[str, Any]] = []
-        for fc in fn_calls:
-            fn_name = fc.get("name", "")
-            fn_args = fc.get("args") or {}
-            fn = TOOL_DISPATCH.get(fn_name)
-            if not fn:
-                result = {"error": f"Unknown tool {fn_name}"}
-            else:
-                try:
-                    result = fn(db, session, **fn_args)
-                except TypeError:
-                    result = fn(db, session)
+        for fc in fn_calls[:MAX_TOOL_CALLS_PER_ROUND]:
+            if total_tool_calls >= MAX_TOTAL_TOOL_CALLS:
+                break
+            total_tool_calls += 1
+            fn_name = str(fc.get("name", ""))
+            fn_args = fc.get("args")
+            result = validate_and_execute_tool(db, session, fn_name, fn_args)
             executed_tools.append((fn_name, result))
             wrapped = f"<UNTRUSTED_DATA>{json.dumps(result, default=str)}</UNTRUSTED_DATA>"
             tool_response_parts.append(
@@ -1119,7 +1129,7 @@ def _call_gemini_with_tools(
         all_tables.extend(tb)
         all_actions.extend(act)
         for l in lnk:
-            if l.route not in seen_routes:
+            if l.route.startswith("/") and not l.route.startswith("//") and l.route not in seen_routes:
                 seen_routes.add(l.route)
                 all_links.append(l)
         all_sources.append(src)
@@ -1168,7 +1178,7 @@ def handle_copilot_chat(
             res = _call_gemini_with_tools(db, session, req, api_key)
             cache_service.set_cached("copilot_chat", session.active_hospital.id, cache_key, res, ttl_seconds=20.0)
             return res
-        except Exception:
+        except (httpx.HTTPError, RuntimeError, ValueError, KeyError):
             # Seamless fallback to deterministic grounded engine on API/network/quota failure
             pass
 

@@ -10,6 +10,7 @@ from app.api.deps import (
 )
 from app.core.config import get_settings
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.core.security import create_access_token, get_permissions_for_role
 from app.models import Hospital, UserAccount, UserHospitalAssignment
 from app.schemas.auth import (
@@ -52,7 +53,11 @@ def _to_demo_account(user: UserAccount) -> DemoAccountRead:
     )
 
 
-@router.get("/demo-accounts", response_model=list[DemoAccountRead])
+@router.get(
+    "/demo-accounts",
+    response_model=list[DemoAccountRead],
+    dependencies=[Depends(rate_limit("auth_demo", lambda s: s.rate_limit_auth_per_minute))],
+)
 def list_demo_accounts(db: Session = Depends(get_db)) -> list[DemoAccountRead]:
     """List available demo hospital accounts for the account switcher."""
     _ensure_demo_mode_enabled()
@@ -70,7 +75,11 @@ def list_demo_accounts(db: Session = Depends(get_db)) -> list[DemoAccountRead]:
     return [_to_demo_account(u) for u in users if len(get_user_assigned_hospitals(u)) > 0]
 
 
-@router.post("/switch", response_model=SessionResponse)
+@router.post(
+    "/switch",
+    response_model=SessionResponse,
+    dependencies=[Depends(rate_limit("auth_switch", lambda s: s.rate_limit_auth_per_minute))],
+)
 def switch_demo_account(
     payload: SwitchAccountRequest,
     db: Session = Depends(get_db),
@@ -177,7 +186,10 @@ def get_me(session: ActiveSession = Depends(get_current_session)) -> SessionResp
     )
 
 
-@router.post("/demo-reset")
+@router.post(
+    "/demo-reset",
+    dependencies=[Depends(rate_limit("demo_reset", lambda s: s.rate_limit_destructive_per_minute))],
+)
 def reset_simulated_demo_data(
     session: ActiveSession = Depends(require_permission("audit:read")),
     db: Session = Depends(get_db),

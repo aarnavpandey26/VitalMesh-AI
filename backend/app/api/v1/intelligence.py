@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import ActiveSession, require_permission, resolve_department_scope
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.models import (
     DailyConsumption,
     Department,
@@ -47,6 +48,7 @@ from app.schemas.inter_hospital import ExternalTransferRead
 from app.schemas.inventory import ConsumptionPoint
 from app.schemas.simulation import WhatIfSimulationRequest, WhatIfSimulationResponse
 from app.services import expiry_rescue_service, simulation_service
+from app.services.inventory_queries import get_active_reservations_by_batch
 from app.services.forecasting import (
     FefoLot,
     ForecastAnalysisResult,
@@ -104,38 +106,12 @@ def _compute_scoped_forecasts(
     batches = batch_query.order_by(InventoryBatch.expiry_date.asc(), InventoryBatch.id.asc()).all()
 
     # Active reservations (internal for dept-scoped + external APPROVED for both dept & hospital scope)
-    reserved_by_batch: dict[int, int] = defaultdict(int)
-    if scope_dept is not None:
-        for r in (
-            db.query(
-                InternalTransfer.batch_id.label("batch_id"),
-                func.coalesce(func.sum(InternalTransfer.quantity_reserved), 0).label("reserved"),
-            )
-            .filter(
-                InternalTransfer.hospital_id == hosp.id,
-                InternalTransfer.source_department_id == scope_dept.id,
-                InternalTransfer.status == "APPROVED",
-                InternalTransfer.quantity_reserved > 0,
-            )
-            .group_by(InternalTransfer.batch_id)
-            .all()
-        ):
-            reserved_by_batch[r.batch_id] += int(r.reserved or 0)
-
-    ext_res_q = db.query(
-        TransferRequest.batch_id.label("batch_id"),
-        func.coalesce(func.sum(TransferRequest.quantity_reserved), 0).label("reserved"),
-    ).filter(
-        TransferRequest.source_hospital_id == hosp.id,
-        TransferRequest.status == "APPROVED",
-        TransferRequest.quantity_reserved > 0,
-        TransferRequest.batch_id.isnot(None),
+    reserved_by_batch = get_active_reservations_by_batch(
+        db,
+        hosp.id,
+        department_id=scope_dept.id if scope_dept is not None else None,
+        include_internal=(scope_dept is not None),
     )
-    if scope_dept is not None:
-        ext_res_q = ext_res_q.filter(TransferRequest.source_department_id == scope_dept.id)
-    for r in ext_res_q.group_by(TransferRequest.batch_id).all():
-        if r.batch_id is not None:
-            reserved_by_batch[r.batch_id] += int(r.reserved or 0)
 
     lots_by_med: dict[int, list[FefoLot]] = defaultdict(list)
     depts_by_med: dict[int, set[str]] = defaultdict(set)
@@ -392,7 +368,11 @@ def _compute_scoped_forecasts(
     return scope_dept, results
 
 
-@router.get("/intelligence/forecasts", response_model=StockoutForecastsResponse)
+@router.get(
+    "/intelligence/forecasts",
+    response_model=StockoutForecastsResponse,
+    dependencies=[Depends(rate_limit("forecast_compute", lambda s: s.rate_limit_expensive_per_minute))],
+)
 def get_stockout_forecasts(
     horizon_days: int = Query(default=30, ge=7, le=30),
     department_id: int | None = Query(default=None),
@@ -601,7 +581,11 @@ def propose_outbound_expiry_rescue(
     )
 
 
-@router.post("/intelligence/simulate", response_model=WhatIfSimulationResponse)
+@router.post(
+    "/intelligence/simulate",
+    response_model=WhatIfSimulationResponse,
+    dependencies=[Depends(rate_limit("simulate_compute", lambda s: s.rate_limit_expensive_per_minute))],
+)
 def run_what_if_simulation(
     payload: WhatIfSimulationRequest,
     session: ActiveSession = Depends(require_permission("inventory:read")),
@@ -900,7 +884,7 @@ def global_search(
             )
         )
 
-    batches = (
+    batch_search_q = (
         db.query(InventoryBatch)
         .options(joinedload(InventoryBatch.medicine), joinedload(InventoryBatch.department))
         .filter(
@@ -910,9 +894,12 @@ def global_search(
                 InventoryBatch.medicine.has(Medicine.name.ilike(needle)),
             ),
         )
-        .limit(5)
-        .all()
     )
+    if session.assigned_department is not None:
+        batch_search_q = batch_search_q.filter(
+            InventoryBatch.department_id == session.assigned_department.id
+        )
+    batches = batch_search_q.limit(5).all()
     for b in batches:
         results.append(
             GlobalSearchResult(
@@ -925,19 +912,17 @@ def global_search(
             )
         )
 
-    depts = (
-        db.query(Department)
-        .filter(
-            Department.hospital_id == hosp.id,
-            or_(
-                Department.name.ilike(needle),
-                Department.code.ilike(needle),
-                Department.specialty.ilike(needle),
-            ),
-        )
-        .limit(4)
-        .all()
+    dept_search_q = db.query(Department).filter(
+        Department.hospital_id == hosp.id,
+        or_(
+            Department.name.ilike(needle),
+            Department.code.ilike(needle),
+            Department.specialty.ilike(needle),
+        ),
     )
+    if session.assigned_department is not None:
+        dept_search_q = dept_search_q.filter(Department.id == session.assigned_department.id)
+    depts = dept_search_q.limit(4).all()
     for d in depts:
         results.append(
             GlobalSearchResult(

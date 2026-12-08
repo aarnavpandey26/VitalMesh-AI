@@ -55,6 +55,7 @@ from app.services import cache_service
 from app.services import inter_hospital_service as inter
 from app.services import redistribution_service as intra
 from app.services.geo import haversine_km
+from app.services.txn import claim_status_transition
 
 CONFIRMED_PO_STATUSES = {"APPROVED", "SUBMITTED", "IN_TRANSIT", "DELAYED"}
 APPROVED_EXT_TRANSFER_STATUSES = {"APPROVED", "DISPATCHED", "IN_TRANSIT"}
@@ -936,6 +937,7 @@ def approve_purchase_order(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Only DRAFT purchase orders can be approved (current status: {po.status}).",
         )
+    claim_status_transition(db, PurchaseOrder, po.id, {"DRAFT"}, "APPROVED")
 
     now = datetime.now(timezone.utc)
     po.status = "APPROVED"
@@ -982,6 +984,7 @@ def cancel_purchase_order(
 
     now = datetime.now(timezone.utc)
     prev_status = po.status
+    claim_status_transition(db, PurchaseOrder, po.id, {"DRAFT", "APPROVED", "SUBMITTED"}, "CANCELLED")
     po.status = "CANCELLED"
     db.add(
         AuditLog(
@@ -1030,6 +1033,7 @@ def receive_purchase_order(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Purchase order must be APPROVED or in transit before receipt (current status: {po.status}).",
         )
+    claim_status_transition(db, PurchaseOrder, po.id, CONFIRMED_PO_STATUSES, "RECEIVED")
 
     # Resolve destination department (default: Central Pharmacy)
     if payload.department_id is not None:

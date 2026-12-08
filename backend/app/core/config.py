@@ -2,12 +2,24 @@ from functools import lru_cache
 from pathlib import Path
 from typing import List
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 ROOT_DIR = BACKEND_DIR.parent
+
+ALLOWED_JWT_ALGORITHMS = {"HS256", "HS384", "HS512"}
+_WEAK_SECRET_SUBSTRINGS = (
+    "replace-with",
+    "changeme",
+    "dev-secret",
+    "secret-key",
+    "test-secret",
+    "example",
+    "password",
+    "123456",
+)
 
 
 class Settings(BaseSettings):
@@ -29,7 +41,7 @@ class Settings(BaseSettings):
     # Security — must be provided via environment variable
     secret_key: str = Field(..., min_length=16)
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 480
+    access_token_expire_minutes: int = Field(default=120, ge=5, le=480)
 
     # Database
     database_url: str = f"sqlite:///{(BACKEND_DIR / 'data' / 'vitalmesh.db').as_posix()}"
@@ -44,6 +56,14 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-2.5-flash"
     gemini_timeout_seconds: float = 20.0
 
+    # Process-local rate limiting & request size limits
+    rate_limit_enabled: bool = True
+    rate_limit_auth_per_minute: int = Field(default=60, ge=5, le=1000)
+    rate_limit_copilot_per_minute: int = Field(default=30, ge=3, le=500)
+    rate_limit_expensive_per_minute: int = Field(default=45, ge=5, le=1000)
+    rate_limit_destructive_per_minute: int = Field(default=15, ge=2, le=500)
+    max_request_body_bytes: int = Field(default=1_048_576, ge=65_536, le=10_485_760)
+
     @field_validator("database_url")
     @classmethod
     def resolve_relative_sqlite_url(cls, value: str) -> str:
@@ -57,6 +77,35 @@ class Settings(BaseSettings):
             db_path = Path(value.removeprefix("sqlite:///"))
             db_path.parent.mkdir(parents=True, exist_ok=True)
         return value
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, value: str) -> str:
+        alg = value.strip().upper()
+        if alg not in ALLOWED_JWT_ALGORITHMS:
+            raise ValueError(
+                f"Unsupported jwt_algorithm '{value}'. Allowed: {sorted(ALLOWED_JWT_ALGORITHMS)}"
+            )
+        return alg
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        """Fail safely in production when secrets or CORS settings are insecure."""
+        if self.environment.strip().lower() == "production":
+            lowered = self.secret_key.lower()
+            if len(self.secret_key) < 32:
+                raise ValueError(
+                    "Production configuration error: VITALMESH_SECRET_KEY must be at least 32 characters."
+                )
+            if len(set(self.secret_key)) < 12 or any(w in lowered for w in _WEAK_SECRET_SUBSTRINGS):
+                raise ValueError(
+                    "Production configuration error: VITALMESH_SECRET_KEY appears weak or uses a placeholder."
+                )
+            if "*" in self.cors_origin_list:
+                raise ValueError(
+                    "Production configuration error: wildcard '*' is not permitted in VITALMESH_CORS_ORIGINS."
+                )
+        return self
 
     @property
     def cors_origin_list(self) -> List[str]:

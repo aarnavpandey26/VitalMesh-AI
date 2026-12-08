@@ -5,10 +5,12 @@ IDOR Prevention, Demo Isolation, and Copilot Authorization Tests.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
+import jwt
 from fastapi.testclient import TestClient
 
 from app.api.deps import ActiveSession
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.core.database import SessionLocal
 from app.core.security import UserRole, create_access_token, get_permissions_for_role
 from app.main import app
@@ -240,6 +242,147 @@ def run_rbac_security_suite() -> None:
                 headers=pharm_headers,
             )
             assert bad_approve.status_code in (400, 403), bad_approve.text
+
+        # 9. Authentication, JWT & Production Configuration Security
+        # Missing auth header -> 401 + WWW-Authenticate: Bearer
+        unauth = client.get("/api/v1/auth/me")
+        assert unauth.status_code == 401
+        assert unauth.headers.get("www-authenticate") == "Bearer"
+
+        # Invalid signature -> 401
+        bad_sig = jwt.encode(
+            {
+                "sub": str(h1_admin["id"]),
+                "role": h1_admin["role"],
+                "hospital_id": h1_id,
+                "iat": int(datetime.now(timezone.utc).timestamp()),
+                "exp": int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+                "iss": "vitalmesh-ai",
+            },
+            "wrong-signing-secret-key-for-test-12345",
+            algorithm="HS256",
+        )
+        assert client.get("/api/v1/auth/me", headers=_auth_headers(bad_sig)).status_code == 401
+
+        # Expired token -> 401
+        expired_tok = jwt.encode(
+            {
+                "sub": str(h1_admin["id"]),
+                "role": h1_admin["role"],
+                "hospital_id": h1_id,
+                "iat": int((datetime.now(timezone.utc) - timedelta(hours=2)).timestamp()),
+                "exp": int((datetime.now(timezone.utc) - timedelta(minutes=5)).timestamp()),
+                "iss": "vitalmesh-ai",
+            },
+            settings.secret_key,
+            algorithm=settings.jwt_algorithm,
+        )
+        assert client.get("/api/v1/auth/me", headers=_auth_headers(expired_tok)).status_code == 401
+
+        # Algorithm confusion (HS384 when configured for HS256, and unsigned 'none') -> 401
+        wrong_alg = jwt.encode(
+            {
+                "sub": str(h1_admin["id"]),
+                "role": h1_admin["role"],
+                "hospital_id": h1_id,
+                "iat": int(datetime.now(timezone.utc).timestamp()),
+                "exp": int((datetime.now(timezone.utc) + timedelta(minutes=10)).timestamp()),
+                "iss": "vitalmesh-ai",
+            },
+            settings.secret_key,
+            algorithm="HS384",
+        )
+        assert client.get("/api/v1/auth/me", headers=_auth_headers(wrong_alg)).status_code == 401
+        none_alg = jwt.encode(
+            {"sub": str(h1_admin["id"]), "role": h1_admin["role"], "hospital_id": h1_id, "iss": "vitalmesh-ai"},
+            "",
+            algorithm="none",
+        )
+        assert client.get("/api/v1/auth/me", headers=_auth_headers(none_alg)).status_code == 401
+
+        # Malformed claims (non-int sub, non-int hospital_id, missing exp, missing role) -> 401 (never 500)
+        for bad_claims in (
+            {"sub": "not-an-int", "role": h1_admin["role"], "hospital_id": h1_id, "iat": 1, "exp": 9999999999, "iss": "vitalmesh-ai"},
+            {"sub": str(h1_admin["id"]), "role": h1_admin["role"], "hospital_id": "bad", "iat": 1, "exp": 9999999999, "iss": "vitalmesh-ai"},
+            {"sub": str(h1_admin["id"]), "role": h1_admin["role"], "hospital_id": h1_id, "iat": 1, "iss": "vitalmesh-ai"},
+            {"sub": str(h1_admin["id"]), "hospital_id": h1_id, "iat": 1, "exp": 9999999999, "iss": "vitalmesh-ai"},
+        ):
+            malformed = jwt.encode(bad_claims, settings.secret_key, algorithm=settings.jwt_algorithm)
+            assert client.get("/api/v1/auth/me", headers=_auth_headers(malformed)).status_code == 401, bad_claims
+
+        # Production config validation must fail safely on weak/placeholder secrets, wildcard CORS, or bad alg
+        for bad_kwargs in (
+            {"environment": "production", "secret_key": "too-short-secret-16"},
+            {"environment": "production", "secret_key": "replace-with-a-strong-64-char-random-secret-key"},
+            {"environment": "production", "secret_key": "A" * 40},
+            {"environment": "production", "secret_key": "X9$mK2!pQ7@vL4#nR8&wZ5*tB3^yC6_d", "cors_origins": "*"},
+            {"environment": "development", "secret_key": "X9$mK2!pQ7@vL4#nR8&wZ5*tB3^yC6_d", "jwt_algorithm": "none"},
+        ):
+            try:
+                Settings(**bad_kwargs)
+                raise AssertionError(f"Expected Settings validation failure for {bad_kwargs}")
+            except ValueError:
+                pass
+
+        # 10. Dashboard, Global Search, and Batch Mutation Department/Role Enforcement
+        # HOSP-06 ED-scoped CLINICAL_VIEWER: overview shows only ED department & no PO/Transfer items
+        ov_ed = client.get("/api/v1/dashboard/overview", headers=ed_headers)
+        assert ov_ed.status_code == 200, ov_ed.text
+        ov_json = ov_ed.json()
+        assert [d["department_code"] for d in ov_json["department_health"]] == ["ED"]
+
+        # Global search for ICU must not return ICU department or ICU batches to ED-scoped user
+        search_icu = client.get("/api/v1/search?q=ICU", headers=ed_headers)
+        assert search_icu.status_code == 200
+        icu_leaks = [
+            r for r in search_icu.json()["results"]
+            if r["type"] == "Department" or (r["type"] == "Inventory Batch" and r["subtitle"].startswith("ICU"))
+        ]
+        assert len(icu_leaks) == 0, icu_leaks
+
+        # CLINICAL_VIEWER cannot mutate inventory or dispense FEFO
+        assert client.post(
+            "/api/v1/inventory/dispense-fefo",
+            json={"department_id": h6_ed_id, "medicine_id": 1, "units": 1},
+            headers=ed_headers,
+        ).status_code == 403
+
+        # Department-scoped writer cannot create a batch in another department (ICU)
+        db = SessionLocal()
+        try:
+            dept_writer = UserAccount(
+                email="ed.pharm@stjude.vitalmesh.org",
+                full_name="ED Pharmacist",
+                title="Unit Pharmacist",
+                role=UserRole.PHARMACY_DIRECTOR.value,
+                hospital_id=h1_id,
+                assigned_department_id=db.query(Department).filter(Department.hospital_id == h1_id, Department.code == "ED").first().id,
+                is_active=True,
+            )
+            db.add(dept_writer)
+            db.flush()
+            from app.models import UserHospitalAssignment
+            db.add(UserHospitalAssignment(user_id=dept_writer.id, hospital_id=h1_id))
+            db.commit()
+            dept_writer_id = dept_writer.id
+            h1_icu_id = db.query(Department).filter(Department.hospital_id == h1_id, Department.code == "ICU").first().id
+        finally:
+            db.close()
+
+        s_dw = _switch(client, dept_writer_id).json()
+        dw_headers = _auth_headers(s_dw["access_token"])
+        cross_dept_dispense = client.post(
+            "/api/v1/inventory/dispense-fefo",
+            json={"department_id": h1_icu_id, "medicine_id": 1, "units": 1},
+            headers=dw_headers,
+        )
+        assert cross_dept_dispense.status_code == 403, cross_dept_dispense.text
+
+        db = SessionLocal()
+        try:
+            seed_database(db, force=True)
+        finally:
+            db.close()
 
     print("ALL RBAC & SECURITY TESTS PASSED!")
 

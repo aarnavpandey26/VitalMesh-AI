@@ -54,7 +54,7 @@ import {
 } from "@/components/ui/table";
 import { useAuth } from "@/context/AuthContext";
 import { useCopilot } from "@/context/CopilotContext";
-import { useTheme } from "@/context/ThemeContext";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 import { api } from "@/lib/api";
 import { cn, formatNumber, formatShortDate } from "@/lib/utils";
@@ -101,7 +101,7 @@ function UrgencyMeter({ score }: { score: number }) {
 export function StockoutForecastsPage() {
   const { session } = useAuth();
   const { explainRecommendation } = useCopilot();
-  const { theme } = useTheme();
+  const { gridStroke, tickColor, tooltipBg, tooltipBorder, actualStroke } = useChartTheme();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [departments, setDepartments] = useState<DepartmentSummary[]>([]);
@@ -198,12 +198,6 @@ export function StockoutForecastsPage() {
   if (loading && !data) return <PageLoadingSkeleton />;
   if (error) return <ErrorBanner message={error} onRetry={() => void loadForecasts()} />;
   if (!data) return null;
-
-  const gridStroke = theme === "dark" ? "#243247" : "#e2e8f0";
-  const tickColor = theme === "dark" ? "#94a3b8" : "#64748b";
-  const tooltipBg = theme === "dark" ? "#131d31" : "#ffffff";
-  const tooltipBorder = theme === "dark" ? "#25344b" : "#dce3ec";
-  const actualStroke = theme === "dark" ? "#cbd5e1" : "#1e293b";
 
   const bt = data.portfolio_backtest;
 
@@ -698,7 +692,7 @@ export function StockoutForecastsPage() {
                 />
               </div>
               <Select value={risk} onValueChange={setRisk}>
-                <SelectTrigger className="w-[140px]">
+                <SelectTrigger className="w-[140px]" aria-label="Filter by risk tier">
                   <SelectValue placeholder="All risk tiers" />
                 </SelectTrigger>
                 <SelectContent>

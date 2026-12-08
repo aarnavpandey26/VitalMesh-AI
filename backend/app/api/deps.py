@@ -110,6 +110,7 @@ def get_current_session(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required. Select a demo hospital account to establish a signed session.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     try:
@@ -118,11 +119,18 @@ def get_current_session(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=str(exc),
+            headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 
     user_id_raw = payload.get("sub")
-    if not user_id_raw:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Malformed session token")
+    try:
+        user_id = int(user_id_raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Malformed session token",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
 
     user = (
         db.query(UserAccount)
@@ -131,18 +139,23 @@ def get_current_session(
             joinedload(UserAccount.assigned_department),
             joinedload(UserAccount.hospital_assignments).joinedload(UserHospitalAssignment.hospital),
         )
-        .filter(UserAccount.id == int(user_id_raw), UserAccount.is_active.is_(True))
+        .filter(UserAccount.id == user_id, UserAccount.is_active.is_(True))
         .first()
     )
     if not user:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session user not found")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session user not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
     # Never trust client-supplied or stale role claims; verify against server-side assignment
     token_role = payload.get("role")
-    if token_role is not None and token_role != user.role:
+    if not token_role or token_role != user.role:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session role mismatch with server-side assignment.",
+            headers={"WWW-Authenticate": "Bearer"},
         )
 
     is_demo_session = bool(payload.get("is_demo", False))
@@ -161,7 +174,20 @@ def get_current_session(
 
     assigned_ids = {h.id for h in assigned_hospitals}
     token_hospital_raw = payload.get("hospital_id")
-    token_hospital_id = int(token_hospital_raw) if token_hospital_raw is not None else assigned_hospitals[0].id
+    if token_hospital_raw is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Malformed session token: missing hospital scope claim.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        token_hospital_id = int(token_hospital_raw)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Malformed session token: invalid hospital scope claim.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     requested_hospital_id = x_hospital_scope if x_hospital_scope is not None else token_hospital_id
 
     if requested_hospital_id not in assigned_ids:

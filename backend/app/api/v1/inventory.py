@@ -2,12 +2,13 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import case, func
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import ActiveSession, require_permission, resolve_department_scope
 from app.core.database import get_db
+from app.core.rate_limit import rate_limit
 from app.models import DailyConsumption, InventoryBatch
 from app.schemas.inventory import (
     ConsumptionCsvImportResponse,
@@ -29,7 +30,7 @@ router = APIRouter(prefix="/inventory", tags=["Inventory & FEFO Management"])
 
 
 class CsvImportPayload(BaseModel):
-    csv_content: str
+    csv_content: str = Field(..., min_length=1, max_length=512_000)
 
 
 def serialize_batch(batch: InventoryBatch, today: date) -> InventoryBatchRead:
@@ -123,6 +124,7 @@ def create_inventory_batch(
     db: Session = Depends(get_db),
 ) -> InventoryBatchRead:
     """Add a new department-level inventory batch (prevents negative stock & duplicate batch numbers)."""
+    resolve_department_scope(session, payload.department_id, db)
     return inventory_service.create_inventory_batch(
         db,
         hospital=session.active_hospital,
@@ -140,6 +142,12 @@ def update_inventory_batch(
     db: Session = Depends(get_db),
 ) -> InventoryBatchRead:
     """Update an existing inventory batch (quantity, expiry, department, safety stock)."""
+    if session.assigned_department is not None:
+        existing_batch = db.get(InventoryBatch, batch_id)
+        if existing_batch and existing_batch.hospital_id == session.active_hospital.id:
+            resolve_department_scope(session, existing_batch.department_id, db)
+        if payload.department_id is not None:
+            resolve_department_scope(session, payload.department_id, db)
     return inventory_service.update_inventory_batch(
         db,
         hospital=session.active_hospital,
@@ -150,13 +158,20 @@ def update_inventory_batch(
     )
 
 
-@router.delete("/batches/{batch_id}")
+@router.delete(
+    "/batches/{batch_id}",
+    dependencies=[Depends(rate_limit("inventory_delete", lambda s: s.rate_limit_destructive_per_minute))],
+)
 def delete_inventory_batch(
     batch_id: int,
     session: ActiveSession = Depends(require_permission("inventory:write")),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
     """Delete an inventory batch belonging to the active hospital."""
+    if session.assigned_department is not None:
+        existing_batch = db.get(InventoryBatch, batch_id)
+        if existing_batch and existing_batch.hospital_id == session.active_hospital.id:
+            resolve_department_scope(session, existing_batch.department_id, db)
     return inventory_service.delete_inventory_batch(
         db,
         hospital=session.active_hospital,
@@ -173,6 +188,7 @@ def dispense_fefo_stock(
     db: Session = Depends(get_db),
 ) -> FefoDispenseResponse:
     """Dispense units from a department using strict FEFO (First Expiry, First Out) logic."""
+    resolve_department_scope(session, payload.department_id, db)
     return inventory_service.dispense_fefo(
         db,
         hospital=session.active_hospital,
@@ -201,7 +217,11 @@ def export_inventory_csv(
     )
 
 
-@router.post("/import-csv", response_model=CsvImportResponse)
+@router.post(
+    "/import-csv",
+    response_model=CsvImportResponse,
+    dependencies=[Depends(rate_limit("csv_import", lambda s: s.rate_limit_expensive_per_minute))],
+)
 def import_inventory_csv(
     payload: CsvImportPayload,
     session: ActiveSession = Depends(require_permission("inventory:write")),
@@ -290,7 +310,11 @@ def record_daily_consumption(
     )
 
 
-@router.post("/consumption/import-csv", response_model=ConsumptionCsvImportResponse)
+@router.post(
+    "/consumption/import-csv",
+    response_model=ConsumptionCsvImportResponse,
+    dependencies=[Depends(rate_limit("csv_import", lambda s: s.rate_limit_expensive_per_minute))],
+)
 def import_consumption_csv(
     payload: CsvImportPayload,
     session: ActiveSession = Depends(require_permission("inventory:write")),

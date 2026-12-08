@@ -12,6 +12,7 @@ router = APIRouter(tags=["Operations & Governance"])
 @router.get("/purchase-orders", response_model=list[PurchaseOrderRead])
 def list_purchase_orders(
     status_filter: str | None = Query(default=None, alias="status"),
+    limit: int = Query(default=200, ge=1, le=500),
     session: ActiveSession = Depends(require_permission("orders:read")),
     db: Session = Depends(get_db),
 ) -> list[PurchaseOrderRead]:
@@ -28,7 +29,7 @@ def list_purchase_orders(
     if status_filter:
         query = query.filter(PurchaseOrder.status == status_filter.upper())
 
-    orders = query.order_by(PurchaseOrder.ordered_at.desc()).all()
+    orders = query.order_by(PurchaseOrder.ordered_at.desc()).limit(limit).all()
     return [
         PurchaseOrderRead(
             id=po.id,
@@ -66,7 +67,9 @@ def list_audit_logs(
 ) -> list[AuditLogRead]:
     """List governance audit logs (requires audit:read — HOSPITAL_ADMIN or NETWORK_ADMIN)."""
     query = db.query(AuditLog).options(joinedload(AuditLog.hospital))
-    if not (all_hospitals and session.is_network_admin):
+    if all_hospitals and session.is_network_admin:
+        query = query.filter(AuditLog.hospital_id.in_(session.assigned_hospital_ids))
+    else:
         query = query.filter(AuditLog.hospital_id == session.active_hospital.id)
 
     logs = query.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit).all()

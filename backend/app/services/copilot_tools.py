@@ -16,6 +16,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -1226,6 +1227,126 @@ TOOL_DISPATCH = {
     "get_impact_metrics": tool_get_impact_metrics,
     "explain_recommendation": tool_explain_recommendation,
 }
+
+
+class _ToolArgsBase(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _HospitalInvArgs(_ToolArgsBase):
+    medicine_query: str | None = Field(default=None, max_length=120)
+    status: str | None = Field(default=None, max_length=32)
+    limit: int = Field(default=12, ge=1, le=20)
+
+
+class _DeptInvArgs(_ToolArgsBase):
+    department: str = Field(..., min_length=1, max_length=80)
+    medicine_query: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=12, ge=1, le=20)
+
+
+class _SearchMedArgs(_ToolArgsBase):
+    query: str = Field(..., min_length=1, max_length=120)
+
+
+class _StockoutPredArgs(_ToolArgsBase):
+    horizon_days: int = Field(default=30, ge=7, le=30)
+    department: str | None = Field(default=None, max_length=80)
+    risk: str | None = Field(default=None, max_length=24)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class _SurplusInvArgs(_ToolArgsBase):
+    medicine_query: str | None = Field(default=None, max_length=120)
+    department: str | None = Field(default=None, max_length=80)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class _ExpiryRiskArgs(_ToolArgsBase):
+    window_days: int = Field(default=30, ge=7, le=365)
+    risk: str | None = Field(default=None, max_length=24)
+    medicine_query: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class _InternalDonorArgs(_ToolArgsBase):
+    medicine_query: str | None = Field(default=None, max_length=120)
+    source_department: str | None = Field(default=None, max_length=80)
+    destination_department: str | None = Field(default=None, max_length=80)
+
+
+class _ExternalDonorArgs(_ToolArgsBase):
+    medicine_query: str | None = Field(default=None, max_length=120)
+
+
+class _TransferStatusArgs(_ToolArgsBase):
+    transfer_code: str | None = Field(default=None, max_length=48)
+    direction: str | None = Field(default=None, max_length=24)
+    status: str | None = Field(default=None, max_length=32)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class _ProcurementArgs(_ToolArgsBase):
+    horizon_days: int = Field(default=30, ge=7, le=90)
+    urgency: str | None = Field(default=None, max_length=24)
+    medicine_query: str | None = Field(default=None, max_length=120)
+    limit: int = Field(default=10, ge=1, le=20)
+
+
+class _SupplierArgs(_ToolArgsBase):
+    supplier_query: str | None = Field(default=None, max_length=120)
+    cold_chain_only: bool = False
+
+
+class _ImpactArgs(_ToolArgsBase):
+    pass
+
+
+class _ExplainArgs(_ToolArgsBase):
+    recommendation_type: str = Field(..., min_length=1, max_length=32)
+    medicine_query: str | None = Field(default=None, max_length=120)
+    medicine_id: int | None = Field(default=None, ge=1)
+    batch_id: int | None = Field(default=None, ge=1)
+    department_id: int | None = Field(default=None, ge=1)
+
+
+TOOL_ARG_SCHEMAS: dict[str, type[_ToolArgsBase]] = {
+    "get_hospital_inventory": _HospitalInvArgs,
+    "get_department_inventory": _DeptInvArgs,
+    "search_medicine": _SearchMedArgs,
+    "get_stockout_predictions": _StockoutPredArgs,
+    "get_surplus_inventory": _SurplusInvArgs,
+    "get_expiry_risks": _ExpiryRiskArgs,
+    "find_internal_donors": _InternalDonorArgs,
+    "find_external_donors": _ExternalDonorArgs,
+    "get_transfer_status": _TransferStatusArgs,
+    "get_procurement_recommendations": _ProcurementArgs,
+    "get_supplier_information": _SupplierArgs,
+    "get_impact_metrics": _ImpactArgs,
+    "explain_recommendation": _ExplainArgs,
+}
+
+
+def validate_and_execute_tool(
+    db: Session,
+    session: ActiveSession,
+    tool_name: str,
+    raw_args: Any,
+) -> dict[str, Any]:
+    """Strictly validate model-supplied tool name and arguments before execution."""
+    fn = TOOL_DISPATCH.get(tool_name)
+    schema = TOOL_ARG_SCHEMAS.get(tool_name)
+    if fn is None or schema is None:
+        return {"authorized": False, "error": f"Disallowed or unknown tool '{tool_name}'."}
+    if raw_args is None:
+        raw_args = {}
+    if not isinstance(raw_args, dict):
+        return {"authorized": False, "error": "Invalid tool arguments: expected JSON object."}
+    try:
+        validated = schema.model_validate(raw_args)
+    except ValidationError:
+        return {"authorized": False, "error": f"Invalid arguments for tool '{tool_name}'."}
+    return fn(db, session, **validated.model_dump())
 
 GEMINI_FUNCTION_DECLARATIONS: list[dict[str, Any]] = [
     {

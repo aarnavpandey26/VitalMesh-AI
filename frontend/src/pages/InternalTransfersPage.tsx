@@ -871,7 +871,7 @@ export function InternalTransfersPage() {
           <div className="space-y-1">
             <label className="text-[11px] font-medium text-muted-foreground">Medicine</label>
             <Select value={formMedId} onValueChange={setFormMedId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Medicine">
                 <SelectValue placeholder="Select medicine" />
               </SelectTrigger>
               <SelectContent>
@@ -890,7 +890,7 @@ export function InternalTransfersPage() {
                 Donor Department
               </label>
               <Select value={formSourceDeptId} onValueChange={setFormSourceDeptId}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Donor department">
                   <SelectValue placeholder="Source department" />
                 </SelectTrigger>
                 <SelectContent>
@@ -907,7 +907,7 @@ export function InternalTransfersPage() {
                 Recipient Department
               </label>
               <Select value={formDestDeptId} onValueChange={setFormDestDeptId}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Recipient department">
                   <SelectValue placeholder="Destination department" />
                 </SelectTrigger>
                 <SelectContent>
@@ -927,7 +927,7 @@ export function InternalTransfersPage() {
                 Eligible Donor Batch (FEFO)
               </label>
               <Select value={formBatchId} onValueChange={setFormBatchId}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Eligible donor batch">
                   <SelectValue
                     placeholder={
                       eligibleManualBatches.length === 0

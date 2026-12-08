@@ -55,7 +55,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/context/AuthContext";
-import { useTheme } from "@/context/ThemeContext";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { ApiError, api } from "@/lib/api";
 import { formatCurrency, formatDateTime, formatNumber, formatShortDate } from "@/lib/utils";
 import type {
@@ -67,7 +67,7 @@ import type {
 
 export function ImpactAnalyticsPage() {
   const { session } = useAuth();
-  const { theme } = useTheme();
+  const { gridStroke, tickColor, tooltipBg, tooltipBorder } = useChartTheme();
 
   const [data, setData] = useState<ImpactAnalyticsResponse | null>(null);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
@@ -178,11 +178,6 @@ export function ImpactAnalyticsPage() {
       />
     );
   }
-
-  const gridStroke = theme === "dark" ? "#243247" : "#e2e8f0";
-  const tickColor = theme === "dark" ? "#94a3b8" : "#64748b";
-  const tooltipBg = theme === "dark" ? "#131d31" : "#ffffff";
-  const tooltipBorder = theme === "dark" ? "#25344b" : "#dce3ec";
 
   const simComparisonData = useMemo(
     () =>
@@ -605,7 +600,7 @@ export function ImpactAnalyticsPage() {
                 <div className="space-y-1.5">
                   <label className="text-xs font-medium text-foreground">Simulation Horizon</label>
                   <Select value={simHorizon} onValueChange={setSimHorizon}>
-                    <SelectTrigger className="h-9 text-xs">
+                    <SelectTrigger className="h-9 text-xs" aria-label="Simulation horizon">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

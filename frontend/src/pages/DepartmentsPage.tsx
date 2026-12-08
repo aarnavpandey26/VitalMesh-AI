@@ -42,7 +42,7 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/context/AuthContext";
-import { useTheme } from "@/context/ThemeContext";
+import { useChartTheme } from "@/hooks/useChartTheme";
 import { api } from "@/lib/api";
 import { cn, formatNumber, formatShortDate } from "@/lib/utils";
 import type {
@@ -56,7 +56,7 @@ import type {
 
 export function DepartmentsPage() {
   const { session, hasPermission } = useAuth();
-  const { theme } = useTheme();
+  const { gridStroke, tickColor, tooltipBg, tooltipBorder } = useChartTheme();
   const canWrite = hasPermission("inventory:write");
 
   const [hospital, setHospital] = useState<HospitalDetail | null>(null);
@@ -172,11 +172,6 @@ export function DepartmentsPage() {
   if (loading && !hospital) return <PageLoadingSkeleton />;
   if (error && !hospital) return <ErrorBanner message={error} onRetry={() => void loadHospitalAndMatrix()} />;
   if (!hospital || !session) return null;
-
-  const gridStroke = theme === "dark" ? "#243247" : "#e2e8f0";
-  const tickColor = theme === "dark" ? "#94a3b8" : "#64748b";
-  const tooltipBg = theme === "dark" ? "#131d31" : "#ffffff";
-  const tooltipBorder = theme === "dark" ? "#25344b" : "#dce3ec";
 
   const filteredMatrixRows = (matrix?.rows ?? []).filter((r) => {
     const q = matrixSearch.trim().toLowerCase();

@@ -53,12 +53,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const nextSession = await api.switchAccount(userId, targetHospitalId);
       setSession(nextSession);
-      localStorage.setItem(STORAGE_USER_KEY, String(nextSession.user.id));
-      localStorage.setItem(STORAGE_HOSPITAL_KEY, String(nextSession.active_hospital.id));
+      sessionStorage.setItem(STORAGE_USER_KEY, String(nextSession.user.id));
+      sessionStorage.setItem(STORAGE_HOSPITAL_KEY, String(nextSession.active_hospital.id));
       setAccessDenied(null);
       setBootError(null);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 403) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        sessionStorage.removeItem(STORAGE_USER_KEY);
+        sessionStorage.removeItem(STORAGE_HOSPITAL_KEY);
         setAccessDenied(err.detail);
         setSession(null);
       } else {
@@ -86,8 +88,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           throw new Error("No demo accounts found in backend database.");
         }
 
-        const savedUserId = Number(localStorage.getItem(STORAGE_USER_KEY));
-        const savedHospitalId = Number(localStorage.getItem(STORAGE_HOSPITAL_KEY));
+        const savedUserId = Number(sessionStorage.getItem(STORAGE_USER_KEY));
+        const savedHospitalId = Number(sessionStorage.getItem(STORAGE_HOSPITAL_KEY));
         const matchedAccount = accounts.find((a) => a.id === savedUserId) ?? accounts[0];
         const allowedIds = (matchedAccount.assigned_hospitals ?? []).map((h) => h.id);
         const targetHospital =

@@ -24,6 +24,7 @@ from statistics import mean
 
 from fastapi import HTTPException, status
 from sqlalchemy import func
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import (
@@ -61,7 +62,9 @@ from app.services.forecasting import (
     ScheduledDelivery,
     run_medicine_forecast,
 )
+from app.services.inventory_queries import get_active_reservations_by_batch
 from app.services.inventory_service import compute_batch_status
+from app.services.txn import claim_status_transition
 
 PLANNING_HORIZON_DAYS = 14
 
@@ -178,37 +181,12 @@ def _get_active_reservations_by_batch(
     exclude_external_transfer_id: int | None = None,
 ) -> dict[int, int]:
     """Sum active APPROVED reservations across BOTH intra-hospital and inter-hospital transfers."""
-    totals: dict[int, int] = defaultdict(int)
-
-    q_int = db.query(
-        InternalTransfer.batch_id.label("batch_id"),
-        func.coalesce(func.sum(InternalTransfer.quantity_reserved), 0).label("reserved"),
-    ).filter(
-        InternalTransfer.hospital_id == hospital_id,
-        InternalTransfer.status == "APPROVED",
-        InternalTransfer.quantity_reserved > 0,
+    return get_active_reservations_by_batch(
+        db,
+        hospital_id,
+        exclude_transfer_id=exclude_transfer_id,
+        exclude_external_transfer_id=exclude_external_transfer_id,
     )
-    if exclude_transfer_id is not None:
-        q_int = q_int.filter(InternalTransfer.id != exclude_transfer_id)
-    for r in q_int.group_by(InternalTransfer.batch_id).all():
-        totals[r.batch_id] += int(r.reserved or 0)
-
-    q_ext = db.query(
-        TransferRequest.batch_id.label("batch_id"),
-        func.coalesce(func.sum(TransferRequest.quantity_reserved), 0).label("reserved"),
-    ).filter(
-        TransferRequest.source_hospital_id == hospital_id,
-        TransferRequest.status == "APPROVED",
-        TransferRequest.quantity_reserved > 0,
-        TransferRequest.batch_id.isnot(None),
-    )
-    if exclude_external_transfer_id is not None:
-        q_ext = q_ext.filter(TransferRequest.id != exclude_external_transfer_id)
-    for r in q_ext.group_by(TransferRequest.batch_id).all():
-        if r.batch_id is not None:
-            totals[r.batch_id] += int(r.reserved or 0)
-
-    return dict(totals)
 
 
 def _get_active_reservations_by_dept_med(
@@ -1202,7 +1180,7 @@ def create_split_internal_transfers(
             created.append(item)
         db.commit()
         cache_service.invalidate_hospital(hospital.id)
-    except Exception:
+    except (SQLAlchemyError, HTTPException):
         db.rollback()
         raise
     return created
@@ -1227,6 +1205,7 @@ def approve_internal_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot approve transfer in status '{tr.status}'. Must be REQUESTED.",
         )
+    claim_status_transition(db, InternalTransfer, tr.id, {"REQUESTED"}, "APPROVED")
 
     approve_qty = payload.quantity_approved if payload.quantity_approved is not None else tr.quantity_requested
     if approve_qty > tr.quantity_requested:
@@ -1302,6 +1281,7 @@ def reject_internal_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot reject transfer in status '{tr.status}'.",
         )
+    claim_status_transition(db, InternalTransfer, tr.id, {"REQUESTED", "APPROVED"}, "REJECTED")
 
     now = datetime.now(timezone.utc)
     released = tr.quantity_reserved
@@ -1356,6 +1336,7 @@ def dispatch_internal_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot dispatch transfer in status '{tr.status}'. Must be APPROVED.",
         )
+    claim_status_transition(db, InternalTransfer, tr.id, {"APPROVED"}, "DISPATCHED")
 
     dispatch_qty = tr.quantity_approved
     batch = tr.batch
@@ -1432,6 +1413,7 @@ def receive_internal_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot confirm receipt for transfer in status '{tr.status}'. Must be DISPATCHED.",
         )
+    claim_status_transition(db, InternalTransfer, tr.id, {"DISPATCHED"}, "RECEIVED")
 
     recv_qty = payload.quantity_received if payload.quantity_received is not None else tr.quantity_dispatched
     if recv_qty > tr.quantity_dispatched:
@@ -1542,6 +1524,7 @@ def complete_internal_transfer(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Cannot complete transfer in status '{tr.status}'. Must be RECEIVED.",
         )
+    claim_status_transition(db, InternalTransfer, tr.id, {"RECEIVED"}, "COMPLETED")
 
     now = datetime.now(timezone.utc)
     tr.status = "COMPLETED"

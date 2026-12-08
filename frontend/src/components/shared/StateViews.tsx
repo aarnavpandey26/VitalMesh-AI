@@ -8,7 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 
 export function PageLoadingSkeleton() {
   return (
-    <div className="space-y-5">
+    <div role="status" aria-label="Loading page content" className="space-y-5">
       <div className="space-y-1.5">
         <Skeleton className="h-5 w-48" />
         <Skeleton className="h-3.5 w-80" />
@@ -71,7 +71,10 @@ export function ErrorBanner({
   onRetry?: () => void;
 }) {
   return (
-    <Card className="border-rose-200 bg-rose-50/70 dark:border-rose-900/70 dark:bg-rose-950/40">
+    <Card
+      role="alert"
+      className="border-rose-200 bg-rose-50/70 dark:border-rose-900/70 dark:bg-rose-950/40"
+    >
       <CardContent className="flex flex-col items-start justify-between gap-4 p-4 sm:flex-row sm:items-center">
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />

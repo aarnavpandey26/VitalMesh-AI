@@ -1185,6 +1185,17 @@ CSV_HEADERS = [
 ]
 
 
+MAX_CSV_IMPORT_ROWS = 2000
+
+
+def sanitize_csv_cell(value: object) -> str:
+    """Neutralize spreadsheet formula injection (=, +, -, @, tab, CR) in exported CSV cells."""
+    text = "" if value is None else str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
 def export_inventory_csv(
     db: Session, hospital: Hospital, department_id: int | None = None
 ) -> str:
@@ -1214,20 +1225,20 @@ def export_inventory_csv(
     for b in batches:
         writer.writerow(
             [
-                b.batch_number,
-                b.department.code,
-                b.medicine.ndc_code,
-                b.medicine.name,
-                b.medicine.strength,
-                b.medicine.dosage_form,
-                b.medicine.therapeutic_class,
+                sanitize_csv_cell(b.batch_number),
+                sanitize_csv_cell(b.department.code),
+                sanitize_csv_cell(b.medicine.ndc_code),
+                sanitize_csv_cell(b.medicine.name),
+                sanitize_csv_cell(b.medicine.strength),
+                sanitize_csv_cell(b.medicine.dosage_form),
+                sanitize_csv_cell(b.medicine.therapeutic_class),
                 b.quantity_on_hand,
                 policies.get((b.department_id, b.medicine_id), b.reorder_threshold),
                 f"{b.unit_cost_usd:.2f}",
                 b.manufactured_date.isoformat(),
                 b.expiry_date.isoformat(),
-                b.supplier.code,
-                b.status,
+                sanitize_csv_cell(b.supplier.code),
+                sanitize_csv_cell(b.status),
             ]
         )
     return buffer.getvalue()
@@ -1281,6 +1292,11 @@ def import_inventory_csv(
     today = date.today()
 
     for idx, raw_row in enumerate(reader, start=2):
+        if idx - 1 > MAX_CSV_IMPORT_ROWS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"CSV upload exceeds maximum allowed {MAX_CSV_IMPORT_ROWS} rows.",
+            )
         row = {(k or "").strip(): (v or "").strip() for k, v in raw_row.items()}
         batch_num = row.get("batch_number", "").upper()
         dept_code = row.get("department_code", "").upper()
@@ -1617,6 +1633,11 @@ def import_consumption_csv(
     errors: list[CsvImportRowError] = []
 
     for row_num, raw_row in enumerate(reader, start=2):
+        if row_num - 1 > MAX_CSV_IMPORT_ROWS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"CSV upload exceeds maximum allowed {MAX_CSV_IMPORT_ROWS} rows.",
+            )
         row = {k.strip(): (v.strip() if v is not None else "") for k, v in raw_row.items() if k}
         dept = dept_by_code.get(row.get("department_code", "").upper())
         if not dept:

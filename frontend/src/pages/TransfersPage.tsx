@@ -730,7 +730,7 @@ export function TransfersPage() {
               Donor Hospital (Shareable Surplus)
             </label>
             <Select value={reqPeerId} onValueChange={setReqPeerId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Donor hospital">
                 <SelectValue placeholder="Select donor hospital" />
               </SelectTrigger>
               <SelectContent>
@@ -749,7 +749,7 @@ export function TransfersPage() {
               Available Surplus Medicine
             </label>
             <Select value={reqMedId} onValueChange={setReqMedId}>
-              <SelectTrigger>
+              <SelectTrigger aria-label="Available surplus medicine">
                 <SelectValue placeholder="Select medicine" />
               </SelectTrigger>
               <SelectContent>
@@ -779,7 +779,7 @@ export function TransfersPage() {
             <div className="space-y-1">
               <label className="text-[11px] font-medium text-muted-foreground">Urgency</label>
               <Select value={reqUrgency} onValueChange={setReqUrgency}>
-                <SelectTrigger>
+                <SelectTrigger aria-label="Transfer urgency">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
